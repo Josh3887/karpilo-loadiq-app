@@ -1,0 +1,1062 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Additive LoadIQ feedback email intake: public signed receiver, private PostgreSQL writer and IAM-protected HQ queue. Existing reviews stack and root MX remain intact.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@3"
+    },
+    "com.aws.cloudformation.Context": {
+      "ref": [
+        "README.md"
+      ],
+      "must": [
+        "No account association or public review publication from email"
+      ]
+    }
+  },
+  "Parameters": {
+    "MigrationFunctionName": {
+      "Type": "String",
+      "AllowedPattern": "[A-Za-z0-9_-]{1,64}"
+    },
+    "ResourceNamespace": {
+      "Type": "String",
+      "AllowedPattern": "[a-zA-Z][a-zA-Z0-9-]{0,31}"
+    },
+    "ApiId": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9]+"
+    },
+    "ArtifactBucket": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9.-]+"
+    },
+    "ArtifactKey": {
+      "Type": "String",
+      "AllowedPattern": "feedback-mail/[a-zA-Z0-9/_.-]+\\.zip"
+    },
+    "SubnetIds": {
+      "Type": "List<AWS::EC2::Subnet::Id>"
+    },
+    "SecurityGroupIds": {
+      "Type": "List<AWS::EC2::SecurityGroup::Id>"
+    },
+    "HqUser": {
+      "Type": "String",
+      "Default": "karpilo-hq-preview-readonly",
+      "AllowedPattern": "[A-Za-z0-9+=,.@_-]+"
+    },
+    "Recipient": {
+      "Type": "String",
+      "AllowedPattern": "[^\\s@]+@[^\\s@]+\\.[^\\s@]+",
+      "MaxLength": 320
+    },
+    "Enabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Default": "false"
+    },
+    "AllowMigration": {
+      "Type": "String",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Default": "false"
+    },
+    "MasterSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws:secretsmanager:us-east-2:337058058945:secret:.+"
+    },
+    "MigrationLayerArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws:lambda:us-east-2:337058058945:layer:karpilo-step2-pg8000-[a-zA-Z0-9-]+:[0-9]+"
+    }
+  },
+  "Conditions": {
+    "IsEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "Enabled"
+        },
+        "true"
+      ]
+    },
+    "CanMigrate": {
+      "Fn::Equals": [
+        {
+          "Ref": "AllowMigration"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "DatabaseSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Separate provider and database credentials",
+          "must": [
+            "No subscriber credentials; no secrets in outputs"
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "karpilo-feedback/mail-database-${ResourceNamespace}"
+        },
+        "Description": "Feedback mail database credentials, server only",
+        "GenerateSecretString": {
+          "SecretStringTemplate": "{\"username\":\"karpilo_feedback_mail_gateway\"}",
+          "GenerateStringKey": "password",
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ProviderSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Separate provider and database credentials",
+          "must": [
+            "No subscriber credentials; no secrets in outputs"
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "karpilo-feedback/mail-provider-${ResourceNamespace}"
+        },
+        "Description": "Feedback mail provider credentials, server only",
+        "SecretString": "{}"
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "DeadLetterQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Retain failed intake deliveries for investigation and replay",
+          "must": [
+            "No automatic deletion before review; no public send permissions"
+          ]
+        }
+      },
+      "Properties": {
+        "SqsManagedSseEnabled": true,
+        "MessageRetentionPeriod": 1209600
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "DeliveryQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Release receiver concurrency before database work; avoid starvation at account quota10",
+          "must": [
+            "Idempotent PostgreSQL writes; queue is delivery transport, not the authoritative store"
+          ]
+        }
+      },
+      "Properties": {
+        "SqsManagedSseEnabled": true,
+        "VisibilityTimeout": 180,
+        "MessageRetentionPeriod": 1209600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "DeadLetterQueue",
+              "Arn"
+            ]
+          },
+          "maxReceiveCount": 5
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "DeliveryQueueTransportPolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Require encrypted transport for this queue",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "DeliveryQueue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "sqs:*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "DeliveryQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DeadLetterQueueTransportPolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Require encrypted transport for this queue",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "DeadLetterQueue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "sqs:*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "DeadLetterQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "WriterRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Restrict each stage to its own secret and required operation",
+          "must": [
+            "Receiver has no database secret; writer has no provider secret"
+          ]
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "FeedbackMailOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue"
+                  ],
+                  "Resource": {
+                    "Ref": "DatabaseSecret"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DeliveryQueue",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Writer": {
+      "Type": "AWS::Lambda::Function",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Database isolation",
+          "must": [
+            "Enable only after migration and secrets are verified",
+            "No message content in logs"
+          ]
+        }
+      },
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "karpilo-feedback-mail-${ResourceNamespace}-writer"
+        },
+        "Runtime": "nodejs22.x",
+        "Handler": "runtime.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "WriterRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          }
+        },
+        "MemorySize": 256,
+        "Timeout": 25,
+        "Environment": {
+          "Variables": {
+            "FEEDBACK_MAIL_ENABLED": {
+              "Ref": "Enabled"
+            },
+            "FEEDBACK_MAIL_SECRET_ARN": {
+              "Ref": "DatabaseSecret"
+            },
+            "FEEDBACK_MAIL_RECIPIENT": {
+              "Ref": "Recipient"
+            },
+            "REVIEWS_HQ_PRINCIPAL_ARN": {
+              "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:user/${HqUser}"
+            },
+            "FEEDBACK_MAIL_QUEUE_ARN": {
+              "Fn::GetAtt": [
+                "DeliveryQueue",
+                "Arn"
+              ]
+            }
+          }
+        },
+        "VpcConfig": {
+          "SubnetIds": {
+            "Ref": "SubnetIds"
+          },
+          "SecurityGroupIds": {
+            "Ref": "SecurityGroupIds"
+          }
+        }
+      }
+    },
+    "WriterLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bounded operational logs",
+          "must": [
+            "No email bodies or headers in logs"
+          ]
+        }
+      },
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/karpilo-feedback-mail-${ResourceNamespace}-writer"
+        },
+        "RetentionInDays": 30
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WriterIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Reuse existing feedback HTTP API",
+          "must": []
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "ApiId"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "Writer",
+            "Arn"
+          ]
+        },
+        "PayloadFormatVersion": "2.0",
+        "TimeoutInMillis": 29000
+      }
+    },
+    "ReceiverRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Restrict each stage to its own secret and required operation",
+          "must": [
+            "Receiver has no database secret; writer has no provider secret"
+          ]
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "FeedbackMailOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue"
+                  ],
+                  "Resource": {
+                    "Ref": "ProviderSecret"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:SendMessage"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DeliveryQueue",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Receiver": {
+      "Type": "AWS::Lambda::Function",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Signature verification and internet fetch outside VPC",
+          "must": [
+            "Enable only after migration and secrets are verified",
+            "No message content in logs"
+          ]
+        }
+      },
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "karpilo-feedback-mail-${ResourceNamespace}-receiver"
+        },
+        "Runtime": "nodejs22.x",
+        "Handler": "receiver.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "ReceiverRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          }
+        },
+        "MemorySize": 256,
+        "Timeout": 29,
+        "ReservedConcurrentExecutions": {
+          "Fn::If": [
+            "IsEnabled",
+            {
+              "Ref": "AWS::NoValue"
+            },
+            0
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "FEEDBACK_MAIL_ENABLED": {
+              "Ref": "Enabled"
+            },
+            "FEEDBACK_MAIL_SECRET_ARN": {
+              "Ref": "ProviderSecret"
+            },
+            "FEEDBACK_MAIL_RECIPIENT": {
+              "Ref": "Recipient"
+            },
+            "FEEDBACK_MAIL_QUEUE_URL": {
+              "Ref": "DeliveryQueue"
+            }
+          }
+        }
+      }
+    },
+    "ReceiverLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bounded operational logs",
+          "must": [
+            "No email bodies or headers in logs"
+          ]
+        }
+      },
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/karpilo-feedback-mail-${ResourceNamespace}-receiver"
+        },
+        "RetentionInDays": 30
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ReceiverIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Reuse existing feedback HTTP API",
+          "must": []
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "ApiId"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "Receiver",
+            "Arn"
+          ]
+        },
+        "PayloadFormatVersion": "2.0",
+        "TimeoutInMillis": 29000
+      }
+    },
+    "DeliveryMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bound writer polling without reserving account concurrency",
+          "must": [
+            "Enable after schema and secrets; retry failures independently"
+          ]
+        }
+      },
+      "Properties": {
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "DeliveryQueue",
+            "Arn"
+          ]
+        },
+        "FunctionName": {
+          "Ref": "Writer"
+        },
+        "BatchSize": 1,
+        "Enabled": {
+          "Fn::If": [
+            "IsEnabled",
+            true,
+            false
+          ]
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures"
+        ],
+        "ScalingConfig": {
+          "MaximumConcurrency": 2
+        }
+      }
+    },
+    "DeliveryFailures": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Expose exhausted delivery retries in AWS/HQ alarm inventory",
+          "must": []
+        }
+      },
+      "Properties": {
+        "AlarmDescription": "Feedback email delivery requires investigation and replay",
+        "Namespace": "AWS/SQS",
+        "MetricName": "ApproximateNumberOfMessagesVisible",
+        "Dimensions": [
+          {
+            "Name": "QueueName",
+            "Value": {
+              "Fn::GetAtt": [
+                "DeadLetterQueue",
+                "QueueName"
+              ]
+            }
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "ReceiveRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Provider webhook",
+          "must": [
+            "Raw-body signature required"
+          ]
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "ApiId"
+        },
+        "RouteKey": "POST /v1/feedback-mail/resend",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "ReceiverIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "ReceiveInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Permit only the matching API route",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Receiver"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/POST/v1/feedback-mail/resend"
+        }
+      }
+    },
+    "ReadRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Private founder queue",
+          "must": [
+            "AWS_IAM plus pinned founder principal required"
+          ]
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "ApiId"
+        },
+        "RouteKey": "GET /v1/feedback-mail",
+        "AuthorizationType": "AWS_IAM",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "WriterIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "ReadInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Permit only the matching API route",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Writer"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/GET/v1/feedback-mail"
+        }
+      }
+    },
+    "ReviewRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Private founder queue",
+          "must": [
+            "AWS_IAM plus pinned founder principal required"
+          ]
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "ApiId"
+        },
+        "RouteKey": "POST /v1/feedback-mail",
+        "AuthorizationType": "AWS_IAM",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "WriterIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "ReviewInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Permit only the matching API route",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Writer"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/POST/v1/feedback-mail"
+        }
+      }
+    },
+    "HqInvoke": {
+      "Type": "AWS::IAM::Policy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Extend existing founder identity to mail queue only",
+          "must": [
+            "No provider, database or Lambda invoke permissions for HQ"
+          ]
+        }
+      },
+      "Properties": {
+        "PolicyName": {
+          "Fn::Sub": "${AWS::StackName}-hq"
+        },
+        "Users": [
+          {
+            "Ref": "HqUser"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "execute-api:Invoke"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/GET/v1/feedback-mail"
+                },
+                {
+                  "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/POST/v1/feedback-mail"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "MigrationRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Temporary additive schema setup",
+          "must": [
+            "Remove secret permissions and disable migration after applying020"
+          ]
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        ],
+        "Policies": {
+          "Fn::If": [
+            "CanMigrate",
+            [
+              {
+                "PolicyName": "TemporaryMailMigration",
+                "PolicyDocument": {
+                  "Version": "2012-10-17",
+                  "Statement": [
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "secretsmanager:GetSecretValue"
+                      ],
+                      "Resource": [
+                        {
+                          "Ref": "MasterSecretArn"
+                        },
+                        {
+                          "Ref": "DatabaseSecret"
+                        }
+                      ]
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "secretsmanager:PutSecretValue"
+                      ],
+                      "Resource": {
+                        "Ref": "DatabaseSecret"
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            []
+          ]
+        }
+      }
+    },
+    "Migration": {
+      "Type": "AWS::Lambda::Function",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Apply020 without re-enabling or changing the historical migrator",
+          "must": [
+            "Explicit operation token; no existing schema rewrites"
+          ]
+        }
+      },
+      "Properties": {
+        "FunctionName": {
+          "Ref": "MigrationFunctionName"
+        },
+        "Runtime": "python3.13",
+        "Handler": "migrate.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "MigrationRole",
+            "Arn"
+          ]
+        },
+        "Layers": [
+          {
+            "Ref": "MigrationLayerArn"
+          }
+        ],
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          }
+        },
+        "VpcConfig": {
+          "SubnetIds": {
+            "Ref": "SubnetIds"
+          },
+          "SecurityGroupIds": {
+            "Ref": "SecurityGroupIds"
+          }
+        },
+        "Timeout": 60,
+        "ReservedConcurrentExecutions": {
+          "Fn::If": [
+            "CanMigrate",
+            {
+              "Ref": "AWS::NoValue"
+            },
+            0
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "MASTER_SECRET_ARN": {
+              "Ref": "MasterSecretArn"
+            },
+            "TARGET_SECRET_ARN": {
+              "Ref": "DatabaseSecret"
+            }
+          }
+        }
+      }
+    },
+    "MigrationLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Migration diagnostics without credentials",
+          "must": []
+        }
+      },
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${MigrationFunctionName}"
+        },
+        "RetentionInDays": 30
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ApiErrors": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Expose retryable failures to existing AWS/HQ alarm inventory",
+          "must": [
+            "Alarm alone does not notify email recipients; inspect and replay failed deliveries"
+          ]
+        }
+      },
+      "Properties": {
+        "AlarmDescription": "Feedback API returned server errors; inspect mail delivery retries and gateway health",
+        "Namespace": "AWS/ApiGateway",
+        "MetricName": "5xx",
+        "Dimensions": [
+          {
+            "Name": "ApiId",
+            "Value": {
+              "Ref": "ApiId"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    }
+  },
+  "Outputs": {
+    "ReceiverEndpoint": {
+      "Value": {
+        "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.amazonaws.com/v1/feedback-mail/resend"
+      },
+      "Description": "Verified receiving webhook endpoint"
+    },
+    "DatabaseSecretArn": {
+      "Value": {
+        "Ref": "DatabaseSecret"
+      },
+      "Description": "Database secret identifier only"
+    },
+    "ProviderSecretArn": {
+      "Value": {
+        "Ref": "ProviderSecret"
+      },
+      "Description": "Provider secret identifier only"
+    },
+    "MigrationFunction": {
+      "Value": {
+        "Ref": "Migration"
+      },
+      "Description": "Dedicated020 migration function"
+    },
+    "WriterFunction": {
+      "Value": {
+        "Ref": "Writer"
+      },
+      "Description": "Private mail persistence and reviewer function"
+    }
+  }
+}

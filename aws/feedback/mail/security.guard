@@ -1,0 +1,23 @@
+rule mail_is_disabled_until_activated {
+    Parameters.Enabled.Default == "false"
+    Parameters.AllowMigration.Default == "false"
+}
+rule delivery_is_encrypted_and_retained {
+    Resources.DeliveryQueue.Properties.SqsManagedSseEnabled == true
+    Resources.DeadLetterQueue.Properties.SqsManagedSseEnabled == true
+    Resources.DeliveryQueue.DeletionPolicy == "Retain"
+    Resources.DeadLetterQueue.DeletionPolicy == "Retain"
+    Resources.DeliveryQueue.Properties.VisibilityTimeout >= 150
+    Resources.DeliveryMapping.Properties.ScalingConfig.MaximumConcurrency == 2
+}
+rule trust_boundaries_are_separate {
+    Resources.Receiver.Properties.VpcConfig !exists
+    Resources.Writer.Properties.VpcConfig exists
+    Resources.ReadRoute.Properties.AuthorizationType == "AWS_IAM"
+    Resources.ReviewRoute.Properties.AuthorizationType == "AWS_IAM"
+    Resources.ReceiveRoute.Properties.AuthorizationType == "NONE"
+    Resources.ProviderSecret.DeletionPolicy == "Retain"
+    Resources.DatabaseSecret.DeletionPolicy == "Retain"
+    Resources.ReceiverRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.Ref == "ProviderSecret"
+    Resources.WriterRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.Ref == "DatabaseSecret"
+}
