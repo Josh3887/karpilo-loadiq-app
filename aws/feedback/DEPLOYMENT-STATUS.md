@@ -1,3 +1,48 @@
+# Continuation audit — 2026-11-27
+
+AWS Primary is reconnected and verified as account337058058945. Fresh evidence:
+
+- Existing feedback stack UPDATE_COMPLETE; Lambda active, reviews enabled. The old
+  migration function remains reserved concurrency0 with no inline secret policies.
+- Customer build33 failed; build34 succeeded. Running ECS task25 uses the exact
+  build34 image sha256:23504854f7206ad41bd157fc7e686c8d4d2ed526796276feb2055e366d000ac3,
+  with AWS_REVIEWS_ENABLED=true. Its S3 customer-release source archive is now absent;
+  do not rebuild from the legacy root application tree.
+- Signed private AWS feedback read200: zero threads/replies. Authenticated
+  hq.karpilo-liq.com/api/aws/feedback also returns200 through existing founder
+  credentials and the authorized Vercel share-link flow. No auth was weakened.
+- Website feedback preview /api/reviews returns200, empty, no-store. Consent,
+  publication/withdrawal and subscriber conversation acceptance still need proof.
+- Joshua approved separate manual email intake and split receiver/writer. Implemented
+  raw-body Svix verification, encrypted SQS delivery, restricted PostgreSQL mail roles,
+  duplicate protection, atomic review audit and the separate HQ email queue.
+- Runtime quota is10 concurrent Lambda executions. SQS decouples receiver/writer;
+  maximum writer polling concurrency2. No NAT was added.
+- Resend browser account verified by matching all three domain IDs. Included receiving
+  address selected: feedback@feotri.resend.app. Custom-domain creation was rejected
+  by the existing plan limit; no upgrade or DNS change was made. Root MX remains
+  smtp.google.com priority1. Existing server key has receiving read access.
+- Initial mail stack rolled back on a two-resource SQS policy statement. Fixed to
+  separate policies. All seven retained queues/secrets/log groups imported successfully
+  into karpilo-feedback-mail-active; corrected runtime deployment is in progress.
+  No queues, secrets, subscriber data or original feedback resources were deleted.
+- No configured CloudTrail trail was found. This limits retained audit evidence.
+
+Validation:87 HQ tests,8 intake tests (including PostgreSQL permissions/atomic rollback),
+2 controlled React interaction regressions, production HQ build and intake bundles passed.
+Rendered fixture tests passed at1280px and390px, with escaped mail text and no horizontal
+scroll. cfn-lint1.61.0, cfn-guard3.4.0 and AWS ValidateTemplate passed; first deployment
+still exposed the provider-specific SQS policy limitation described above. ESLint remains
+unavailable in HQ; successful build does not claim lint passed.
+
+Remaining: complete corrected deployment, apply020 using the dedicated migration and
+remove its temporary privileges, configure provider webhook/secret, deploy HQ, configure
+feedback-only Workspace forwarding and prove live delivery/replay/manual review.
+Subscriber submission/reply/inbox and public-review acceptance remain open.
+No real test email has been sent. Calculator defects remain deferred.
+
+---
+
 # Current activation checkpoint — 2026-11-16
 
 Josh directed continuing task 1 and deferred all five calculator defects until the end.

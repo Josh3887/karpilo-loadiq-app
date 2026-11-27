@@ -1,0 +1,11 @@
+{
+  "name": "karpilo-feedback-mail",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "esbuild runtime.mjs receiver.mjs --bundle --platform=node --target=node22 --format=cjs --external:@aws-sdk/client-secrets-manager --external:@aws-sdk/client-sqs --outdir=dist --out-extension:.js=.cjs"
+  },
+  "dependencies": {"pg": "^8.16.3", "svix": "^1.76.1"},
+  "devDependencies": {"@electric-sql/pglite": "^0.3.14", "esbuild": "^0.25.12"}
+}

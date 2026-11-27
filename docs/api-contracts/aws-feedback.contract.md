@@ -39,6 +39,61 @@ is used; no quota increase was requested. Logs retain30days and omit message bod
 
 ## Email boundary
 
+### Manual intake decision — 2026-11-27
+
+Joshua selected a separate HQ queue for manual review. Email is untrusted correspondence,
+not a subscriber identity or review submission. The additive `020_feedback_mail.sql`
+stores intake and review audit in the existing AWS PostgreSQL database. Separate
+ingest/reviewer roles have no access to subscriber conversations or public reviews.
+Split Lambda receiver/writer handlers use the existing HTTP API, keeping provider credentials
+and signature validation out of HQ. No duplicate account or review pipeline is added.
+
+- `POST /v1/feedback-mail/resend` verifies the raw body with Svix, including timestamp
+  freshness. Only `email.received` is processed. A configured exact receiving address
+  must match both the signed event and the fetched email. Other events/recipients are
+  acknowledged without storing content. Claimed From/Reply-To never establishes identity.
+- The backend retrieves `/emails/receiving/{email_id}` from the fixed Resend origin.
+  Redirects are rejected; response bytes and duration are bounded. Persisted fields:
+  provider email ID, claimed sender, recipient, subject, text, received timestamp,
+  attachment count, content truncation flag, review state/version. No attachment download,
+  HTML rendering, automatic replies, account linkage, AI processing or publication.
+  HTML-only messages retain a visible plain-text placeholder; their content remains
+  in the provider mailbox for manual inspection. This is an explicit initial limitation.
+- The receiver verifies/fetches outside the VPC and writes to encrypted SQS. The writer
+  runs inside the existing VPC; it has no provider key. The receiver has no DB secret.
+  SQS releases receiver concurrency before persistence at the shared account limit10.
+  Writer batches are size1, max concurrency2, visibility180seconds, max receives5,
+  encrypted DLQ and14day retention. HTTP200 means durably queued, not yet persisted.
+  SQS failures use partial-batch retry; DLQ alarms require investigation and redrive.
+- Provider email ID is unique. Duplicate events preserve the existing record and review
+  state. Database failures remain on SQS for retry; enqueue failures return503. Oversized/invalid bodies
+  return413/400; invalid signatures return401; temporary provider failures return503.
+- `GET /v1/feedback-mail` lists50 summaries with nextOffset; `?id=<uuid>` loads one body.
+  `POST /v1/feedback-mail` marks reviewed/unreviewed with expectedVersion and reason.
+  AWS_IAM plus the pinned HQ principal protect both routes. Audit and state commit
+  atomically; stale versions return409. HQ uses same-origin mutations and no-store.
+- Proposed content limits: webhook128KiB, fetched response2MiB, retained text40000
+  characters, subject500, sender500. No message bodies or sender addresses in logs.
+  General/account mail is excluded by exact destination routing, not subject heuristics.
+- Deployment must configure a dedicated Resend receiving destination and Workspace
+  forwarding for feedback only, while preserving the existing root MX. Receiving is
+  not claimed active until a real forwarded test has been observed in AWS and HQ.
+
+Source: `aws/feedback/mail/`, `020_feedback_mail.sql`, HQ `FeedbackMailQueue.jsx` and
+`/api/aws/feedback-mail`. Credentials stay in AWS Secrets Manager. Enabling the handler
+requires the additive migration and a dedicated non-superuser login.
+The additive mail stack leaves the existing reviews stack unchanged.
+The selected architecture was approved by Joshua on2026-11-27. Existing disabled
+migration019 machinery must not be silently re-enabled.
+
+Official receiving/signature references (verified 2026-11-27):
+- https://resend.com/docs/dashboard/receiving/introduction
+- https://resend.com/docs/webhooks/verify-webhooks-requests
+- https://resend.com/docs/api-reference/emails/retrieve-received-email
+
+SDK examples have changed across versions; use the pinned Svix verifier directly and
+test signature freshness/tampering rather than copying an older Resend SDK signature.
+
 Existing template address: feedback@karpilo-liq.com. Website feedback previously pointed
 to support; the change introduces the dedicated address. Mailto is not ingestion proof.
 Resend receiving was verified disabled on all three domains on2026-11-16. Existing

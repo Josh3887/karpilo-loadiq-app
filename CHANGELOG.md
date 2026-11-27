@@ -4,6 +4,11 @@
 
 ### Feedback pipeline
 
+- Added a separate AWS-owned feedback-email intake and HQ manual-review queue: signed Resend receiver, encrypted SQS delivery, restricted PostgreSQL writer, duplicate protection and atomic review audit. No account linking, public publishing or automatic email replies. Activation evidence is tracked separately.
+- Added a reproducible mail deployment package and validation rules; preserved the deployed reviews stack and root Workspace MX.
+
+- Keep HQ conversation selection and pagination fixed while a feedback action is saving; use the refreshed conversation version for subsequent moderation instead of a stale selection snapshot.
+
 - Applied AWS feedback schema and restricted gateway credential; verified public empty-state and unsigned private denial. Removed temporary migration secret permissions. End-to-end UI acceptance remains open.
 - Deferred calculator defects until the end per founder direction; feedback activation remains the active task.
 
