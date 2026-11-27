@@ -75,8 +75,13 @@ Do not delete the database tables, secret or queues as a rollback shortcut.
 
 Initial disabled stack karpilo-feedback-mail-20261127 rolled back because an SQS
 policy statement listed two resources. The corrected generator creates a separate
-transport policy per queue. The seven retained queues/secrets/log groups are being
+transport policy per queue. The seven retained queues/secrets/log groups were
 imported into karpilo-feedback-mail-active; ResourceNamespace preserves their names.
 MigrationFunctionName preserves the retained migration log destination. No queues,
 secrets or subscriber data were deleted. Track final import/deployment state in
-../DEPLOYMENT-STATUS.md; this recovery description is not a success claim.
+../DEPLOYMENT-STATUS.md. The active stack is UPDATE_COMPLETE, migration020 applied,
+migration concurrency0 and temporary policies removed. Signed AWS and authenticated HQ
+mail reads return200. Feedback-only Workspace forwarding is enabled with original
+delivery retained. The approved test arrived in HQ; original and replay webhook
+attempts returned200 and retained one reviewed/version2 record. Stale review returned409.
+Subscriber feedback/review acceptance remains separate and outstanding.

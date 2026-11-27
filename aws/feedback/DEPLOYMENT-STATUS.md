@@ -24,7 +24,7 @@ AWS Primary is reconnected and verified as account337058058945. Fresh evidence:
   smtp.google.com priority1. Existing server key has receiving read access.
 - Initial mail stack rolled back on a two-resource SQS policy statement. Fixed to
   separate policies. All seven retained queues/secrets/log groups imported successfully
-  into karpilo-feedback-mail-active; corrected runtime deployment is in progress.
+  into karpilo-feedback-mail-active; corrected deployment is UPDATE_COMPLETE.
   No queues, secrets, subscriber data or original feedback resources were deleted.
 - No configured CloudTrail trail was found. This limits retained audit evidence.
 
@@ -35,11 +35,29 @@ scroll. cfn-lint1.61.0, cfn-guard3.4.0 and AWS ValidateTemplate passed; first de
 still exposed the provider-specific SQS policy limitation described above. ESLint remains
 unavailable in HQ; successful build does not claim lint passed.
 
-Remaining: complete corrected deployment, apply020 using the dedicated migration and
-remove its temporary privileges, configure provider webhook/secret, deploy HQ, configure
-feedback-only Workspace forwarding and prove live delivery/replay/manual review.
+Activation verified: migration020 applied; migration reserved concurrency0 and inline
+policies empty. Mail receiver/writer enabled and SQS mapping Enabled. Resend receiving
+webhook eaa15f95-5a12-4b2b-9b4f-bccb72e5be65 registered; credentials stored server-only.
+Signed AWS mail GET200 and authenticated HQ mail GET200 both return empty queues.
+HQ preview deployment dpl_FYx3XX1AVUWyNem6fpygeDg8aYor is READY at commit
+bfaf132c38554fb74ada4461df4a439c3e48293b on feature/karpilo-loadiq-hq-spec-20261114.
+
+Email acceptance passed on November27: approved Workspace recipient map copies only
+feedback@karpilo-liq.com to feedback@feotri.resend.app and retains original delivery.
+Sent one approved synthetic message from the connected LoadIQ Workspace account.
+Resend email e2911bff-fb0d-4dc0-8142-5c402d45e4b5 reached authenticated HQ as
+fd39e493-59cb-498d-b2ad-4a9e7cece624. Normalized plain text matches; Gmail inserted
+a transport line break. Manual review returned200/version2; stale version1 returned409.
+Webhook msg_3Mi0l7mXRJuV3blhW0Gyp5JhFmh has two confirmed200 attempts (original and
+explicit replay); one record remains with unchanged content and reviewed/version2.
+No test mail was published or linked to a subscriber. Original Google delivery is
+configured but separate destination-mailbox receipt has not been independently proven.
+
+Remaining: subscriber acceptance requires an existing test subscriber sign-in; the
+Cognito page is open for Joshua.
 Subscriber submission/reply/inbox and public-review acceptance remain open.
-No real test email has been sent. Calculator defects remain deferred.
+One authorized synthetic test email was sent and retained as a reviewed test record.
+Calculator defects remain deferred.
 
 ---
 

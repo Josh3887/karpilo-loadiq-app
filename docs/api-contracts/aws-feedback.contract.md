@@ -97,8 +97,10 @@ test signature freshness/tampering rather than copying an older Resend SDK signa
 Existing template address: feedback@karpilo-liq.com. Website feedback previously pointed
 to support; the change introduces the dedicated address. Mailto is not ingestion proof.
 Resend receiving was verified disabled on all three domains on2026-11-16. Existing
-Workspace mail routing must be verified before connecting an authenticated inbound
-adapter into AWS. No MX replacement or mailbox-forwarding change has been made.
+On2026-11-27, a feedback-only Workspace recipient map was enabled with original
+delivery retained. One authorized synthetic message and its webhook replay were
+verified through AWS and HQ; duplicate replay preserved one reviewed record. Root MX
+was not replaced. See DEPLOYMENT-STATUS.md for identifiers and remaining acceptance.
 Inbound mail must never be attached to an account merely by a claimed From header;
 verified account association is required. General/account email must not enter this queue.
 Founder replies currently create app inbox notices only; no email is automatically sent.
