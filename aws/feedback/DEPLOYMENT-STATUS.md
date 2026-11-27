@@ -53,9 +53,23 @@ explicit replay); one record remains with unchanged content and reviewed/version
 No test mail was published or linked to a subscriber. Original Google delivery is
 configured but separate destination-mailbox receipt has not been independently proven.
 
-Remaining: subscriber acceptance requires an existing test subscriber sign-in; the
-Cognito page is open for Joshua.
-Subscriber submission/reply/inbox and public-review acceptance remain open.
+Subscriber acceptance passed using the existing signed-in business test account.
+The preview alias had pointed to old deployment dpl_9sYzv2ALg62mohYT3TMtwCJjCK2S
+and returned404 for /account/feedback. After verifying compiled routes and authentication,
+reassigned only karpilo-loadiq-isolated-test-preview.vercel.app to the existing READY
+feedback candidate dpl_5Hfsivw5nexJQtfyE6yr51Ar33Y7. No rebuild or ECS change.
+Private thread5df1a53a-1761-4868-8fb2-5e6887048010 reached HQ; approved reply
+c2e41e92-0a88-48c5-a73c-e8395cd7770f appeared in the same subscriber inbox. Mark read
+cleared its unread indicator; replaying the reply request returned duplicate=true.
+Approved synthetic review0846fd67-715e-4baa-92e2-5c56d49570ff stayed absent while
+pending, entered the public test projection after moderation, then became private at
+version3 after UI consent withdrawal. Public feed returned200/empty/no-store; attempting
+to republish without consent returned409. Test review remains private.
+Protected website preview /api/reviews also returned200/empty/no-store after withdrawal.
+Production karpilo-liq.com /reviews and /api/reviews still return404: website public
+rollout remains outstanding, and rendered website publication was not verified in this
+run. Existing source archive recovery and stale Support-page feedback address remain
+follow-up work; do not rebuild from the unrelated legacy root.
 One authorized synthetic test email was sent and retained as a reviewed test record.
 Calculator defects remain deferred.
 
